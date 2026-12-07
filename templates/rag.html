@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF RAG Medicine &amp; Diet Advisor - HealthAI</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+        <div class="container">
+            <a class="navbar-brand" href="/">HealthAI</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav ms-auto">
+                    <li class="nav-item"><a class="nav-link" href="/">Home</a></li>
+                    <li class="nav-item"><a class="nav-link" href="/predict">Risk Assessment</a></li>
+                    <li class="nav-item"><a class="nav-link" href="/disease">Disease Predictor</a></li>
+                    <li class="nav-item"><a class="nav-link active" href="/rag">PDF RAG Advisor</a></li>
+                    <li class="nav-item"><a class="nav-link" href="/dashboard">Dashboard</a></li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container my-5">
+        <h2 class="mb-2">PDF RAG Health Advisor (Medicines &amp; Diet)</h2>
+        <p class="text-muted mb-4">Upload any medical guide, prescription, or diet PDF. Ask about a disease or symptom to get related medicines, what to eat, and what to avoid directly from your PDF.</p>
+
+        {% if upload_message %}
+        <div class="alert alert-success">{{ upload_message }}</div>
+        {% endif %}
+        {% if error %}
+        <div class="alert alert-danger">{{ error }}</div>
+        {% endif %}
+
+        <div class="row g-4">
+            <!-- Left Column: Upload & Indexed PDFs -->
+            <div class="col-lg-4">
+                <div class="card shadow-sm p-4 mb-4">
+                    <h5 class="mb-3">1. Upload Medical / Diet PDF</h5>
+                    <form method="POST" action="/rag{% if disease_param %}?disease={{ disease_param|urlencode }}{% endif %}" enctype="multipart/form-data">
+                        <input type="hidden" name="action" value="upload">
+                        <div class="mb-3">
+                            <input type="file" class="form-control" name="pdf_file" accept=".pdf" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary w-100">Upload &amp; Index PDF</button>
+                    </form>
+                </div>
+
+                <div class="card shadow-sm p-4">
+                    <h5 class="mb-3">Indexed PDFs ({{ documents|length }})</h5>
+                    {% if documents %}
+                    <ul class="list-group list-group-flush">
+                        {% for doc in documents %}
+                        <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                            <div>
+                                <div class="fw-semibold">{{ doc.filename }}</div>
+                                <small class="text-muted">{{ doc.pages }} pages &middot; {{ doc.chunks }} chunks</small>
+                            </div>
+                            <form method="POST" action="/rag/delete/{{ doc.filename }}">
+                                <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
+                            </form>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    {% else %}
+                    <p class="text-muted small mb-0">No PDFs uploaded yet. Upload a PDF above to start asking questions.</p>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Right Column: Query & RAG Results -->
+            <div class="col-lg-8">
+                <div class="card shadow-sm p-4 mb-4">
+                    <h5 class="mb-3">2. Ask About Medicine &amp; Diet</h5>
+                    <form method="POST" action="/rag">
+                        <input type="hidden" name="action" value="ask">
+
+                        {% if disease_param %}
+                        <div class="alert alert-info py-2">
+                            Predicted Disease Context: <strong>{{ disease_param }}</strong>
+                            <input type="hidden" name="disease_context" value="{{ disease_param }}">
+                        </div>
+                        {% else %}
+                        <div class="mb-3">
+                            <label for="disease_context" class="form-label">Disease / Condition (Optional)</label>
+                            <input type="text" class="form-control" id="disease_context" name="disease_context"
+                                   placeholder="e.g., Dengue Fever, Diabetes, Typhoid, Common Cold">
+                        </div>
+                        {% endif %}
+
+                        <div class="mb-3">
+                            <label for="question" class="form-label">Your Question</label>
+                            <textarea class="form-control" id="question" name="question" rows="2"
+                                      placeholder="e.g., What medicine should I take and what should I eat or avoid?">{{ question }}</textarea>
+                        </div>
+
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-6">
+                                <label for="source_filter" class="form-label small">Search In</label>
+                                <select class="form-select" id="source_filter" name="source_filter">
+                                    <option value="ALL" {% if selected_source == 'ALL' %}selected{% endif %}>All Uploaded PDFs</option>
+                                    {% for doc in documents %}
+                                    <option value="{{ doc.filename }}" {% if selected_source == doc.filename %}selected{% endif %}>{{ doc.filename }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="api_key" class="form-label small">Gemini API Key (Optional &mdash; works offline without it)</label>
+                                <input type="password" class="form-control" id="api_key" name="api_key" placeholder="Leave blank for offline PDF RAG">
+                            </div>
+                        </div>
+
+                        <button type="submit" class="btn btn-success btn-lg">Get Medicine &amp; Diet Advice</button>
+                    </form>
+                </div>
+
+                {% if rag_result %}
+                    {% if rag_result.has_results %}
+                    <div class="card shadow-sm p-4 mb-4">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h4 class="mb-0">RAG Recommendations</h4>
+                            <span class="badge bg-secondary">{{ rag_result.mode }}</span>
+                        </div>
+
+                        {% if rag_result.summary_points %}
+                        <div class="mb-3">
+                            <h6>Overview from PDF</h6>
+                            <ul>
+                                {% for pt in rag_result.summary_points %}
+                                <li>{{ pt }}</li>
+                                {% endfor %}
+                            </ul>
+                        </div>
+                        {% endif %}
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4">
+                                <div class="card h-100 border-primary">
+                                    <div class="card-header bg-primary text-white fw-bold">Medicines / Treatment</div>
+                                    <div class="card-body small">
+                                        {% if rag_result.medicines %}
+                                        <ul class="ps-3 mb-0">
+                                            {% for m in rag_result.medicines %}
+                                            <li class="mb-1">{{ m }}</li>
+                                            {% endfor %}
+                                        </ul>
+                                        {% else %}
+                                        <p class="text-muted mb-0">No specific medicine mentions found in the matched PDF sections.</p>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="col-md-4">
+                                <div class="card h-100 border-success">
+                                    <div class="card-header bg-success text-white fw-bold">What to Eat</div>
+                                    <div class="card-body small">
+                                        {% if rag_result.what_to_eat %}
+                                        <ul class="ps-3 mb-0">
+                                            {% for e in rag_result.what_to_eat %}
+                                            <li class="mb-1">{{ e }}</li>
+                                            {% endfor %}
+                                        </ul>
+                                        {% else %}
+                                        <p class="text-muted mb-0">No specific recommended food mentions found in the matched PDF sections.</p>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="col-md-4">
+                                <div class="card h-100 border-danger">
+                                    <div class="card-header bg-danger text-white fw-bold">What NOT to Eat / Avoid</div>
+                                    <div class="card-body small">
+                                        {% if rag_result.what_to_avoid %}
+                                        <ul class="ps-3 mb-0">
+                                            {% for a in rag_result.what_to_avoid %}
+                                            <li class="mb-1">{{ a }}</li>
+                                            {% endfor %}
+                                        </ul>
+                                        {% else %}
+                                        <p class="text-muted mb-0">No specific food restriction mentions found in the matched PDF sections.</p>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="alert alert-warning small">
+                            <strong>Medical Disclaimer:</strong> Information above is retrieved from your uploaded PDF for reference only. Always consult a qualified doctor before taking any medicine.
+                        </div>
+
+                        <h6 class="mt-3">Matched PDF Excerpts (Citations)</h6>
+                        <div class="accordion" id="citationsAccordion">
+                            {% for chunk in rag_result.chunks %}
+                            <div class="accordion-item">
+                                <h2 class="accordion-header">
+                                    <button class="accordion-button {% if not loop.first %}collapsed{% endif %}" type="button"
+                                            data-bs-toggle="collapse" data-bs-target="#chunk{{ loop.index }}">
+                                        {{ chunk.source }} &mdash; Page {{ chunk.page }} (Relevance: {{ chunk.score }})
+                                    </button>
+                                </h2>
+                                <div id="chunk{{ loop.index }}" class="accordion-collapse collapse {% if loop.first %}show{% endif %}">
+                                    <div class="accordion-body small text-muted">{{ chunk.text }}</div>
+                                </div>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% else %}
+                    <div class="alert alert-info">No matching sections were found in the uploaded PDFs for your query.</div>
+                    {% endif %}
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <footer class="bg-dark text-white text-center py-3 mt-5">
+        <p class="mb-0">&copy; 2026 AI Health Risk Prediction System</p>
+    </footer>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
